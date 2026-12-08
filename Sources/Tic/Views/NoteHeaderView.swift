@@ -12,6 +12,7 @@ struct NoteHeaderView: View {
     /// Drawn as the rolled-up bar: the title can't be edited (a click drags, a double-click expands), and
     /// hover shows only expand / pin / close.
     var isRolledUp = false
+    @Binding var fontSize: Double
 
     @Binding var titleText: String
     /// The title is being renamed (owned by `NoteView`, which holds back outside title changes meanwhile).
@@ -297,6 +298,11 @@ extension NoteHeaderView {
             Divider()
             colorSwatches
             iconRow
+            HStack {
+                optionLabel("Font size", systemImage: "textformat.size")
+                Spacer(minLength: 0)
+                NoteFontSizeField(size: $fontSize)
+            }
             VStack(alignment: .leading, spacing: 10) {
                 optionSwitch("Glass", systemImage: "drop", isOn: Binding(
                     get: { note.material == .glass },
@@ -451,6 +457,39 @@ extension NoteHeaderView {
                 .contentShape(Rectangle())
         }
         .buttonStyle(.plain)
+    }
+}
+
+private struct NoteFontSizeField: View {
+    @Binding var size: Double
+    @Environment(\.locale) private var locale
+    @FocusState private var focused: Bool
+    @State private var draft = ""
+
+    private var formattedSize: String {
+        size.formatted(.number.locale(locale).grouping(.never).precision(.fractionLength(0...8)))
+    }
+
+    var body: some View {
+        TextField("", text: $draft)
+            .labelsHidden()
+            .accessibilityLabel("Font size")
+            .multilineTextAlignment(.trailing)
+            .textFieldStyle(.roundedBorder)
+            .controlSize(.small)
+            .frame(width: 62)
+            .focused($focused)
+            .onAppear { draft = formattedSize }
+            .onChange(of: size) { _, _ in if !focused { draft = formattedSize } }
+            .onChange(of: focused) { _, active in if !active { commit() } }
+            .onSubmit { commit() }
+            .onDisappear { commit() }
+    }
+
+    private func commit() {
+        guard draft != formattedSize else { return }
+        if let value = NoteFontSize.parse(draft, locale: locale) { size = value }
+        draft = formattedSize
     }
 }
 

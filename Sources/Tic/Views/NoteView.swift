@@ -1,6 +1,24 @@
 import AppKit
 import SwiftUI
 
+enum NoteFontSize {
+    static let standard = 15.0
+
+    static func parse(_ input: String, locale: Locale) -> Double? {
+        let trimmed = input.trimmingCharacters(in: .whitespacesAndNewlines)
+        let number = trimmed.replacingOccurrences(of: locale.decimalSeparator ?? ".", with: ".")
+        guard number.allSatisfy({ $0.isNumber || $0 == "." }),
+              let size = Double(number), size > 0, size <= 512 else { return nil }
+        return size
+    }
+
+    static func storageKey(for noteID: UUID) -> String { "noteFontSize.\(noteID.uuidString)" }
+}
+
+extension EnvironmentValues {
+    @Entry var noteTextSize: CGFloat = CGFloat(NoteFontSize.standard)
+}
+
 /// Shared layout constants so the SwiftUI collapsed bar and the AppKit window resize agree.
 enum NoteLayout {
     /// Height of a rolled-up note — exactly its header's top row (a capsule it draws itself — see
@@ -41,6 +59,7 @@ enum NoteLayout {
 /// wheel/trackpad, so a click-drag here doesn't fight the ScrollView.)
 struct NoteView: View {
     @Bindable var controller: NoteController
+    @AppStorage private var fontSize: Double
 
     @State private var titleText: String
     @State private var revealed = false
@@ -77,6 +96,7 @@ struct NoteView: View {
     /// `drag` is injectable so tests can watch a reorder drag's state.
     init(controller: NoteController, drag: ReorderDrag = ReorderDrag()) {
         self.controller = controller
+        _fontSize = AppStorage(wrappedValue: NoteFontSize.standard, NoteFontSize.storageKey(for: controller.note.id))
         _titleText = State(initialValue: controller.note.title)
         _drag = State(initialValue: drag)
     }
@@ -105,6 +125,7 @@ struct NoteView: View {
             controller.onPointerInside?(hovering)
         })
         .ignoresSafeArea()
+        .environment(\.noteTextSize, CGFloat(fontSize))
     }
 
     private var noteBody: some View {
@@ -114,6 +135,7 @@ struct NoteView: View {
                 theme: theme,
                 isRevealed: revealed,
                 isRolledUp: showsBar,
+                fontSize: $fontSize,
                 titleText: $titleText,
                 isRenaming: $renamingTitle
             )
@@ -283,7 +305,7 @@ struct NoteView: View {
                 }
             }
             .opacity(isHead ? 0 : 1)
-            .frame(height: isHead ? LiftedRow.height - 2 : nil, alignment: .top)
+            .frame(height: isHead ? LiftedRow.height(for: CGFloat(fontSize)) - 2 : nil, alignment: .top)
             .overlay {
                 if isHead {
                     DropPlaceholder(task: task, carried: drag.block.count - 1, level: drag.level, theme: theme)
@@ -412,7 +434,8 @@ extension NoteView {
 
         // Compare against the rows' on-screen midpoints with the placeholder's gap open, so the slot
         // only moves once the lifted row has fully crossed a neighbour — no flicker at the boundary.
-        let center = drag.liftedTop + LiftedRow.height / 2
+        let rowHeight = LiftedRow.height(for: CGFloat(fontSize))
+        let center = drag.liftedTop(rowHeight: rowHeight) + rowHeight / 2
         let blockIDs = Set(drag.block.map(\.id))
         let slot = min(rowFrames.filter { !blockIDs.contains($0.id) && $0.frame.midY < center }.count, rest.count)
         let allowed = TaskOutline.dropLevels(rest, slot: slot, blockDepth: drag.blockDepth)

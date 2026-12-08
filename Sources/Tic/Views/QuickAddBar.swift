@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// The bar along the bottom of a note that adds a task: ⊕ plus a multiline editor, with any image pasted
@@ -6,6 +7,7 @@ struct QuickAddBar: View {
     let controller: NoteController
     let theme: NoteTheme
 
+    @Environment(\.noteTextSize) private var textSize
     @State private var newTaskText: String = ""
     @State private var newTaskLevel: Int = 0
     @State private var quickAddFocused = false   // show the newline hint only while typing
@@ -56,7 +58,8 @@ struct QuickAddBar: View {
 
     /// The ⊕ and editor line of the quick-add bar.
     private var quickAddField: some View {
-        HStack(alignment: .firstTextBaseline, spacing: 8) {
+        let font = NSFont.systemFont(ofSize: textSize)
+        return HStack(alignment: .firstTextBaseline, spacing: 8) {
             Image(systemName: "plus.circle.fill")
                 .font(.system(size: 16))
                 .foregroundStyle(theme.accent.opacity(0.7))
@@ -66,6 +69,7 @@ struct QuickAddBar: View {
             PlainTextEditor(
                 text: $newTaskText,
                 textColor: theme.task,
+                font: font,
                 placeholder: (effectiveNewTaskLevel > 0 ? "Add a subtask…" : "Add a task…", theme.secondary),
                 // A docked note's list appears only when it opens (its tab draws nothing else), so this field is new
                 // each time and takes the keyboard: click the tab, type, Return.
@@ -83,7 +87,7 @@ struct QuickAddBar: View {
                 onPasteImage: { controller.stageImage($0) }
             )
             .frame(maxWidth: .infinity, alignment: .leading)   // fill the bar so text wraps at the note width
-            .editorFirstBaseline()
+            .editorFirstBaseline(font: font)
 
             // Minimal hint: the newline shortcut, shown only while the quick-add has focus.
             if quickAddFocused {

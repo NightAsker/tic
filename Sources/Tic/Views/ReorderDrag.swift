@@ -27,24 +27,29 @@ final class ReorderDrag {
     var taskID: TaskItem.ID? { block.first?.id }
 
     /// Top of the lifted row: it keeps the pointer where it grabbed the row, but is one line tall.
-    var liftedTop: CGFloat {
-        location.y - min(max(startLocation.y - startFrame.minY, 0), LiftedRow.height)
+    func liftedTop(rowHeight: CGFloat) -> CGFloat {
+        location.y - min(max(startLocation.y - startFrame.minY, 0), rowHeight)
     }
 }
 
 /// The dragged task floating under the pointer — a raised card with the grip and, for a parent, a
 /// "+N" for the subtasks riding along. Its own view, so following the pointer re-renders just this.
 struct LiftedRow: View {
-    static let height: CGFloat = 24
+    static func height(for textSize: CGFloat) -> CGFloat {
+        let font = NSFont.systemFont(ofSize: textSize)
+        return max(24, ceil(font.ascender - font.descender + font.leading) + 6)
+    }
 
     let drag: ReorderDrag
     let task: TaskItem
     let theme: NoteTheme
+    @Environment(\.noteTextSize) private var textSize
     @State private var renderCache = MarkdownRenderCache()
 
     var body: some View {
         let shape = RoundedRectangle(cornerRadius: 7, style: .continuous)
         let carried = drag.block.count - 1
+        let height = Self.height(for: textSize)
         HStack(spacing: 8) {
             Image(systemName: task.isDone ? "checkmark.circle.fill" : "circle")
                 .font(.system(size: 16, weight: .regular))
@@ -53,6 +58,7 @@ struct LiftedRow: View {
                 text: task.text.isEmpty ? "Image" : task.text,
                 color: task.isDone ? theme.completed : theme.task
             ))
+            .font(.system(size: textSize))
             .lineLimit(1)
             Spacer(minLength: 0)
             if carried > 0 {
@@ -64,7 +70,7 @@ struct LiftedRow: View {
             }
         }
         .padding(.horizontal, 6)
-        .frame(height: Self.height - 2)
+        .frame(height: height - 2)
         .background {
             Group {
                 if theme.isGlass {
@@ -83,7 +89,7 @@ struct LiftedRow: View {
         .padding(.leading, leading)
         .padding(.trailing, NoteLayout.rowInset - 6)
         .frame(width: drag.startFrame.width, alignment: .leading)
-        .offset(x: drag.startFrame.minX, y: drag.liftedTop + 1)
+        .offset(x: drag.startFrame.minX, y: drag.liftedTop(rowHeight: height) + 1)
     }
 
     /// The card's left edge follows the pointer sideways within the indent range while its right edge
@@ -103,6 +109,7 @@ struct DropPlaceholder: View {
     let carried: Int
     let level: Int
     let theme: NoteTheme
+    @Environment(\.noteTextSize) private var textSize
     @State private var renderCache = MarkdownRenderCache()
 
     var body: some View {
@@ -115,12 +122,13 @@ struct DropPlaceholder: View {
                 text: (task.text.isEmpty ? "Image" : task.text) + (carried > 0 ? "  +\(carried)" : ""),
                 color: theme.task
             ))
+            .font(.system(size: textSize))
             .lineLimit(1)
             .opacity(0.5)
             Spacer(minLength: 0)
         }
         .padding(.horizontal, 6)
-        .frame(height: LiftedRow.height - 2)
+        .frame(height: LiftedRow.height(for: textSize) - 2)
         .background(shape.fill(theme.accent.opacity(0.08)))
         .overlay(shape.strokeBorder(theme.accent.opacity(0.45), style: StrokeStyle(lineWidth: 1, dash: [3, 2])))
         .padding(.leading, CGFloat(level) * NoteLayout.indentStep)

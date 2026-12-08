@@ -1,3 +1,4 @@
+import AppKit
 import SwiftUI
 
 /// A single checklist row. Shows the task as rendered inline **Markdown** (bold, *italic*,
@@ -31,6 +32,7 @@ struct TaskRowView: View {
     /// ⌘V of an image while this row is being edited attaches it to the task.
     let onPasteImage: (Data) -> Void
 
+    @Environment(\.noteTextSize) private var textSize
     @State private var draft: String
     @State private var editing = false
     @State private var hovering = false
@@ -155,9 +157,11 @@ struct TaskRowView: View {
         if editing {
             // A plain, vertically-growing AppKit text box: Return commits, Shift/Option-Return adds
             // a line, Shift-Tab nests, Ctrl-Shift-Tab promotes. Commits on Return / Esc / focus loss.
+            let font = NSFont.systemFont(ofSize: textSize)
             PlainTextEditor(
                 text: $draft,
                 textColor: baseColor,
+                font: font,
                 autoFocus: true,
                 onCommit: { commit() },
                 onSubmit: onSubmit,
@@ -165,7 +169,7 @@ struct TaskRowView: View {
                 onOutdent: onOutdent,
                 onPasteImage: onPasteImage
             )
-            .editorFirstBaseline()
+            .editorFirstBaseline(font: font)
             .frame(maxWidth: .infinity, alignment: .leading)
         } else {
             Group {
@@ -181,6 +185,7 @@ struct TaskRowView: View {
                         .fixedSize(horizontal: false, vertical: true)
                 }
             }
+            .font(.system(size: textSize))
             .frame(maxWidth: .infinity, alignment: .leading)
             .contentShape(Rectangle())
             .onTapGesture { beginEditing() }

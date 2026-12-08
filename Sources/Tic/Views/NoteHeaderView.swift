@@ -70,7 +70,10 @@ struct NoteHeaderView: View {
         .padding(.horizontal, 16)
         // The header is the window's drag handle; double-clicking its chrome rolls the note up or down.
         // Docked, the note always peeks at full size, so there's no rolling up.
-        .background(WindowMoveArea { if !controller.isDocked { controller.toggleCollapsed() } })
+        .background(WindowMoveArea(
+            focusesWindowOnClick: !controller.isDocked && !isRolledUp,
+            onDoubleClick: { if !controller.isDocked { controller.toggleCollapsed() } }
+        ))
         .help(isRolledUp ? "Drag to move · double-click to expand" : "")
         .task(id: controller.renameRequest) {   // also runs on appear, for a list that opens renaming
             if controller.renameRequest > 0, !isRolledUp { isRenaming = true }

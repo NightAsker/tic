@@ -5,6 +5,7 @@ import AppKit
 /// handle) and reports double-clicks (for roll-up). Used because whole-window background dragging
 /// is disabled on the panel — so dragging a task row reorders it instead of moving the window.
 struct WindowMoveArea: NSViewRepresentable {
+    var focusesWindowOnClick = false
     var onClick: () -> Void = {}
     var onDoubleClick: () -> Void = {}
     /// A right-click's menu, built when it's asked for.
@@ -12,18 +13,21 @@ struct WindowMoveArea: NSViewRepresentable {
 
     func makeNSView(context: Context) -> NSView {
         let view = MoveView(onClick: onClick, onDoubleClick: onDoubleClick)
+        view.focusesWindowOnClick = focusesWindowOnClick
         view.contextMenu = contextMenu
         return view
     }
 
     func updateNSView(_ nsView: NSView, context: Context) {
         guard let view = nsView as? MoveView else { return }
+        view.focusesWindowOnClick = focusesWindowOnClick
         view.onClick = onClick
         view.onDoubleClick = onDoubleClick
         view.contextMenu = contextMenu
     }
 
     final class MoveView: NSView {
+        var focusesWindowOnClick = false
         var onClick: () -> Void
         var onDoubleClick: () -> Void
         var contextMenu: (() -> NSMenu)?
@@ -60,8 +64,15 @@ struct WindowMoveArea: NSViewRepresentable {
 
         /// A press let go without moving: a click (a docked tab opens on one).
         override func mouseUp(with event: NSEvent) {
-            if pendingPress != nil { onClick() }
+            guard pendingPress != nil else { return }
             pendingPress = nil
+            if focusesWindowOnClick, let window {
+                // A nonactivating panel can be key while the previous app remains in front.
+                // Window managers need this window to be key in the foreground app.
+                NSApp.activate(ignoringOtherApps: true)
+                window.makeKeyAndOrderFront(nil)
+            }
+            onClick()
         }
     }
 }

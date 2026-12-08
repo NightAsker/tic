@@ -66,9 +66,9 @@ struct ReorderDragTests {
     }
 
     /// Presses on the first row and nudges it so the drag starts; returns where the pointer now is.
-    private func pickUpFirstRow(_ h: Harness) throws -> NSPoint {
+    private func pickUpFirstRow(_ h: Harness, x: CGFloat = 60) throws -> NSPoint {
         // A few points into the first row: below the header (its title row, the rule, 8pt) and the list's 4pt.
-        let start = NSPoint(x: 60, y: h.top - (NoteLayout.collapsedHeight + 20))
+        let start = NSPoint(x: x, y: h.top - (NoteLayout.collapsedHeight + 20))
         // Never press AppKit text or the header's move area: they run tracking loops that would hang.
         // (SwiftUI's own container class here differs by macOS version, so it can't be matched by name.)
         let hit = try #require(h.panel.contentView?.hitTest(start))
@@ -78,6 +78,19 @@ struct ReorderDragTests {
         send(.leftMouseDragged, nudged, to: h)
         try #require(h.drag.taskID != nil, "the drag didn't start")
         return nudged
+    }
+
+    @Test("dragging from the six-dot grip picks up the task")
+    func gripStartsDrag() async throws {
+        let h = try await makeHarness()
+        defer { h.panel.orderOut(nil) }
+        let gripX = NoteLayout.rowInset - NoteLayout.gripGutter + 3
+        let at = try pickUpFirstRow(h, x: gripX)
+        let destination = NSPoint(x: at.x, y: at.y - 46)
+        drag(h, from: at, to: destination)
+        send(.leftMouseUp, destination, to: h)
+        pump(0.3)
+        #expect(h.order == ["B", "C", "A", "D", "E", "F"])
     }
 
     @Test("a drag drops where the placeholder is")

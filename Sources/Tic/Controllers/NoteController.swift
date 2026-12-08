@@ -309,17 +309,12 @@ final class NoteController {
             delete(task)
             return
         }
-        guard text != task.text else { return }
+        guard let index = tasks.firstIndex(where: { $0.id == task.id }), text != tasks[index].text else { return }
         // Optimistically reflect the committed text so the row never flashes blank between leaving
         // the editor and the observation confirming the write — matters most in the rapid-add flow,
         // where each Return commits one row while opening the next.
-        if let index = tasks.firstIndex(where: { $0.id == task.id }) {
-            tasks[index].text = text
-        }
-        var updated = task
-        updated.text = text
-        let snapshot = updated
-        Task { [db] in try? await db.update(snapshot) }
+        tasks[index].text = text
+        Task { [db] in try? await db.updateTaskText(id: task.id, text: text) }
     }
 
     /// Deletes a single task. Its subtasks are kept (not cascade-deleted); the survivors are
@@ -351,6 +346,21 @@ final class NoteController {
         )
         guard reordered != tasks else { return }   // no reorder and no re-nest → nothing to do
         applyStructural(TaskOutline.normalizedLevels(reordered), reorder: true)
+    }
+
+    /// Moves a subtree between the siblings surrounding a slot in the displayed list.
+    func moveTask(id: UUID, toDisplayedSlot slot: Int, in remainingTasks: [TaskItem], targetLevel: Int) {
+        guard let index = TaskOutline.dropInsertionIndex(
+            tasks, moving: id, displayed: remainingTasks, slot: slot,
+            level: targetLevel, sortsCompleted: note.moveCompletedToBottom
+        ) else { return }
+        moveTask(id: id, toInsertionIndex: index, targetLevel: targetLevel)
+    }
+
+    /// Appends a subtree as a direct child of the task receiving the drop.
+    func moveTask(id: UUID, under parentID: UUID) {
+        guard let drop = TaskOutline.childDrop(tasks, moving: id, under: parentID) else { return }
+        moveTask(id: id, toInsertionIndex: drop.index, targetLevel: drop.level)
     }
 
     // MARK: - Structural helpers
@@ -531,8 +541,8 @@ extension NoteController {
         persistListOptions()
     }
 
-    /// Keeps completed subtrees sunk to the bottom of each sibling group. While on, drag-reorder is
-    /// paused (the auto-sort would override a manual drop) — see `isReorderable`.
+    /// Keeps completed subtrees sunk to the bottom of each sibling group. Dragging can still
+    /// change the order within each completion group and move tasks between parents.
     func toggleMoveCompletedToBottom() {
         note.moveCompletedToBottom.toggle()
         persistListOptions()
@@ -555,26 +565,8 @@ extension NoteController {
         return display
     }
 
-    /// Drag-reorder is coherent only when it isn't fighting an automatic sort. Hiding still allows it
-    /// (the drop index is remapped via `trueInsertionIndex`); move-to-bottom pauses it.
-    var isReorderable: Bool { !note.moveCompletedToBottom }
-
     /// How many tasks are currently completed (drives the clear button's visibility/label).
     var completedCount: Int { tasks.lazy.filter(\.isDone).count }
-
-    /// Translates a drop index expressed in **displayed** coordinates into an insertion index into the
-    /// true `tasks` array (what `moveTask` expects). It's the identity when `displayedTasks == tasks`;
-    /// in hide-only mode (a filtered subsequence) it anchors on the visible neighbour's id so a drop
-    /// lands in the right place even with hidden done rows interleaved.
-    func trueInsertionIndex(forDisplayedIndex displayedIndex: Int) -> Int {
-        let display = displayedTasks
-        if displayedIndex >= display.count {
-            guard let last = display.last,
-                  let lastTrue = tasks.firstIndex(where: { $0.id == last.id }) else { return tasks.count }
-            return TaskOutline.subtreeRange(tasks, at: lastTrue).upperBound   // after the last visible subtree
-        }
-        return tasks.firstIndex(where: { $0.id == display[displayedIndex].id }) ?? tasks.count
-    }
 
     // MARK: - Lifecycle
 

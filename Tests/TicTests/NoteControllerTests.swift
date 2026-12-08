@@ -127,31 +127,50 @@ struct NoteControllerCompletedOptionsTests {
         #expect(c.displayedTasks.map(\.text) == ["A", "C"])
     }
 
-    @Test("isReorderable follows move-to-bottom only; hiding leaves it reorderable")
-    func isReorderableFollowsMove() async throws {
+    @Test("child siblings can be reordered while completed siblings remain at the bottom")
+    func reorderWithCompletedAtBottom() async throws {
         let c = try await makeController()
-        #expect(c.isReorderable)                 // default
-        c.toggleHideCompleted()
-        #expect(c.isReorderable)                 // hiding still allows reorder (remap)
+        c.addTask("Heading")
+        c.addTask("A", level: 1)
+        c.addTask("Done", level: 1)
+        c.addTask("B", level: 1)
+        c.addTask("Other heading")
+        c.toggle(try #require(c.tasks.first { $0.text == "Done" }))
         c.toggleMoveCompletedToBottom()
-        #expect(!c.isReorderable)                // auto-sort pauses reorder
-        c.toggleMoveCompletedToBottom()
-        #expect(c.isReorderable)
+
+        let b = try #require(c.tasks.first { $0.text == "B" })
+        let firstDrop = c.displayedTasks.filter { $0.id != b.id }
+        c.moveTask(id: b.id, toDisplayedSlot: 1, in: firstDrop, targetLevel: 1)
+        #expect(c.displayedTasks.map(\.text) == ["Heading", "B", "A", "Done", "Other heading"])
+
+        let secondDrop = c.displayedTasks.filter { $0.id != b.id }
+        c.moveTask(id: b.id, toDisplayedSlot: 3, in: secondDrop, targetLevel: 1)
+        #expect(c.displayedTasks.map(\.text) == ["Heading", "A", "B", "Done", "Other heading"])
+        #expect(c.tasks.first { $0.id == b.id }?.indentLevel == 1)
+        #expect(c.tasks.first { $0.text == "Done" }?.isDone == true)
     }
 
-    @Test("trueInsertionIndex is the identity by default and remaps around hidden rows")
-    func trueInsertionIndexRemap() async throws {
+    @Test("moving a subtask to another heading keeps its hidden descendant and checkbox state")
+    func reparentHiddenDescendant() async throws {
         let c = try await makeController()
-        try threeWithMiddleDone(c)               // tasks: A(nd) B(done) C(nd)
+        c.addTask("A")
+        c.addTask("Moving", level: 1)
+        c.addTask("Hidden", level: 2)
+        c.addTask("Open", level: 2)
+        c.addTask("B")
+        c.addTask("Existing", level: 1)
+        let hidden = try #require(c.tasks.first { $0.text == "Hidden" })
+        c.toggle(hidden)
+        c.toggleHideCompleted()
 
-        // Identity while nothing is transformed.
-        #expect(c.trueInsertionIndex(forDisplayedIndex: 0) == 0)
-        #expect(c.trueInsertionIndex(forDisplayedIndex: 2) == 2)
+        let source = try #require(c.tasks.first { $0.text == "Moving" })
+        let destination = try #require(c.tasks.first { $0.text == "B" })
+        c.moveTask(id: source.id, under: destination.id)
 
-        c.toggleHideCompleted()                  // displayed: [A, C]
-        #expect(c.trueInsertionIndex(forDisplayedIndex: 0) == 0)   // before A
-        #expect(c.trueInsertionIndex(forDisplayedIndex: 1) == 2)   // before C (skips hidden B)
-        #expect(c.trueInsertionIndex(forDisplayedIndex: 2) == 3)   // end → after last visible subtree
+        #expect(c.tasks.map(\.text) == ["A", "B", "Existing", "Moving", "Hidden", "Open"])
+        #expect(c.tasks.map(\.indentLevel) == [0, 0, 1, 1, 2, 2])
+        #expect(c.tasks.first { $0.id == hidden.id }?.isDone == true)
+        #expect(c.displayedTasks.map(\.text) == ["A", "B", "Existing", "Moving", "Open"])
     }
 
     @Test("completedCount tracks done tasks regardless of display options")

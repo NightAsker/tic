@@ -170,6 +170,59 @@ enum TaskOutline {
         return rest[..<min(slot, rest.count)].lastIndex { $0.indentLevel < level }
     }
 
+    /// Resolves a displayed drop slot against the stored siblings of the intended parent. Completed
+    /// tasks can have different positions in the display, and hidden descendants still occupy slots
+    /// in the stored outline, so use task IDs and the boundaries of their complete subtrees.
+    static func dropInsertionIndex(
+        _ tasks: [TaskItem], moving id: UUID, displayed rest: [TaskItem], slot: Int,
+        level: Int, sortsCompleted: Bool
+    ) -> Int? {
+        guard let source = tasks.firstIndex(where: { $0.id == id }), (0...rest.count).contains(slot) else { return nil }
+        let moving = subtreeRange(tasks, at: source)
+        guard canPlace(tasks, moving: moving, atLevel: level) else { return nil }
+
+        let displayedParent = dropParentIndex(rest, slot: slot, level: level)
+        let displayedSiblings: Range<Int>
+        let storedGroupEnd: Int
+        if let displayedParent {
+            guard let parent = tasks.firstIndex(where: { $0.id == rest[displayedParent].id }),
+                  !moving.contains(parent), tasks[parent].indentLevel == level - 1 else { return nil }
+            displayedSiblings = (displayedParent + 1)..<subtreeRange(rest, at: displayedParent).upperBound
+            storedGroupEnd = subtreeRange(tasks, at: parent).upperBound
+        } else {
+            guard level == 0 else { return nil }
+            displayedSiblings = rest.indices
+            storedGroupEnd = tasks.count
+        }
+
+        let siblings = displayedSiblings.filter { index in
+            let task = rest[index]
+            return task.indentLevel == level && (!sortsCompleted || task.isDone == tasks[source].isDone)
+        }
+        if let next = siblings.first(where: { $0 >= slot }) {
+            return tasks.firstIndex { $0.id == rest[next].id }
+        }
+        if let previous = siblings.last, let index = tasks.firstIndex(where: { $0.id == rest[previous].id }) {
+            return subtreeRange(tasks, at: index).upperBound
+        }
+        return storedGroupEnd
+    }
+
+    /// The slot and level for a direct drop onto the parent, after all of its current descendants.
+    static func childDrop(_ tasks: [TaskItem], moving id: UUID, under parentID: UUID) -> (index: Int, level: Int)? {
+        guard let source = tasks.firstIndex(where: { $0.id == id }),
+              let parent = tasks.firstIndex(where: { $0.id == parentID }) else { return nil }
+        let moving = subtreeRange(tasks, at: source)
+        let level = tasks[parent].indentLevel + 1
+        guard !moving.contains(parent), canPlace(tasks, moving: moving, atLevel: level) else { return nil }
+        return (subtreeRange(tasks, at: parent).upperBound, level)
+    }
+
+    private static func canPlace(_ tasks: [TaskItem], moving range: Range<Int>, atLevel level: Int) -> Bool {
+        let sourceLevel = tasks[range.lowerBound].indentLevel
+        return level >= 0 && tasks[range].allSatisfy { $0.indentLevel - sourceLevel + level <= TaskItem.maxIndentLevel }
+    }
+
     /// Maps a drop `slot` (an index into the list without the dragged `block`) to the insertion
     /// index into the full list that `movingSubtree` expects.
     static func insertionIndex(forSlot slot: Int, removing block: Range<Int>) -> Int {
@@ -226,12 +279,17 @@ enum TaskOutline {
 
     // MARK: - Display ordering
 
-    /// Drops every completed row for display. Safe because of the completion-cascade invariant — a
-    /// not-done row always has a not-done parent — so a shown parent is always not-done and its hidden
-    /// done children simply vanish. The survivors therefore still form a valid, gap-free outline (the
-    /// first survivor is level 0 and no `+1` jump can appear), so no re-normalisation is needed.
+    /// Hides completed rows except those needed to retain a visible open descendant's ancestry.
+    /// Reparenting preserves checkbox state, so an open task can be under a completed heading.
     static func hidingCompleted(_ tasks: [TaskItem]) -> [TaskItem] {
-        tasks.filter { !$0.isDone }
+        var visible: [TaskItem] = []
+        var requiredAncestorLevel: Int?
+        // Walking backward, the next row one level shallower is this visible row's parent.
+        for task in tasks.reversed() where !task.isDone || task.indentLevel == requiredAncestorLevel {
+            visible.append(task)
+            requiredAncestorLevel = task.indentLevel - 1
+        }
+        return visible.reversed()
     }
 
     /// Stable, subtree-aware reorder that sinks completed work to the bottom **within every sibling
@@ -239,8 +297,6 @@ enum TaskOutline {
     /// order and stay on top; done subtrees keep their relative order and sink below. Whole subtrees
     /// move as blocks, so `indentLevel`s and contiguity are preserved and the outline invariant holds.
     ///
-    /// Because of the cascade invariant, the recursion only ever reorders *inside not-done subtrees*
-    /// (a done subtree is uniformly done — nothing to sort within it).
     static func sortedCompletedToBottom(_ tasks: [TaskItem]) -> [TaskItem] {
         sortingSiblings(tasks)
     }

@@ -66,6 +66,7 @@ struct QuickAddBar: View {
             PlainTextEditor(
                 text: $newTaskText,
                 textColor: theme.task,
+                placeholder: (effectiveNewTaskLevel > 0 ? "Add a subtask…" : "Add a task…", theme.secondary),
                 // A docked note's list appears only when it opens (its tab draws nothing else), so this field is new
                 // each time and takes the keyboard: click the tab, type, Return.
                 autoFocus: controller.isDocked,
@@ -81,14 +82,6 @@ struct QuickAddBar: View {
                 },
                 onPasteImage: { controller.stageImage($0) }
             )
-            .overlay(alignment: .topLeading) {
-                if newTaskText.isEmpty {
-                    Text(effectiveNewTaskLevel > 0 ? "Add a subtask…" : "Add a task…")
-                        .foregroundStyle(theme.secondary)
-                        .padding(.top, PlainTextEditor.topInset)   // align with the editor's text inset
-                        .allowsHitTesting(false)
-                }
-            }
             .frame(maxWidth: .infinity, alignment: .leading)   // fill the bar so text wraps at the note width
             .editorFirstBaseline()
 

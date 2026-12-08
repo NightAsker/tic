@@ -103,6 +103,10 @@ struct AppDatabaseTests {
         #expect(after.map(\.text) == ["t2", "t0", "t1"])
         #expect(after.map(\.sortIndex) == [0, 1, 2])
         #expect(after.first { $0.text == "t0" }?.isDone == true)
+
+        // A second drag can arrive before observation has refreshed the snapshots' sort indices.
+        try await db.applyStructuralUpdate(reorder: tasks)
+        #expect(try await db.tasks(noteId: note.id).map(\.text) == ["t0", "t1", "t2"])
     }
 
     @Test("indentLevel round-trips through insert and fetch")
@@ -152,6 +156,24 @@ struct AppDatabaseTests {
         #expect(after.map(\.text) == ["p", "c"])
         #expect(after.first { $0.text == "c" }?.indentLevel == 0)
         #expect(after.first { $0.text == "p" }?.isDone == true)   // tick preserved
+    }
+
+    @Test("saving task text preserves the position and level written by a drag")
+    func savingTextPreservesDrag() async throws {
+        let db = try makeDB()
+        let note = try await db.insertNewNote(Note())
+        let task = TaskItem(noteId: note.id, text: "Old title", sortIndex: 0)
+        let parent = TaskItem(noteId: note.id, text: "Parent", sortIndex: 1)
+        try await db.insert(task)
+        try await db.insert(parent)
+        try await db.applyStructuralUpdate(
+            reorder: [parent, task], levels: [TaskLevelUpdate(id: task.id, level: 1)]
+        )
+        try await db.updateTaskText(id: task.id, text: "New title")
+        let stored = try await db.tasks(noteId: note.id)
+        #expect(stored.map(\.text) == ["Parent", "New title"])
+        #expect(stored.map(\.sortIndex) == [0, 1])
+        #expect(stored.map(\.indentLevel) == [0, 1])
     }
 
     @Test("insertTask assigns MAX+1 sortIndex, avoiding collisions after a delete leaves a gap")

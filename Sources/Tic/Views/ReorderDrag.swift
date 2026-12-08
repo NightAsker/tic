@@ -9,12 +9,15 @@ import SwiftUI
 final class ReorderDrag {
     /// The dragged task followed by its subtree, as displayed at pickup; empty when no drag is in flight.
     var block: [TaskItem] = []
-    /// Where `block` sat in the displayed list at pickup.
-    var blockRange: Range<Int> = 0..<0
+    /// Relative depth of the whole subtree, including any hidden completed rows.
+    var blockDepth = 0
     /// Insertion index into the displayed list *without* the block: where the placeholder sits.
     var slot = 0
     /// The level the block's head will land at.
     var level = 0
+    var nestedParentID: TaskItem.ID?
+    // Keep an explicit target under the pointer while the placeholder animates around it.
+    @ObservationIgnored var nestedTargetArea: CGRect = .null
     /// The head row's frame and the pointer at pickup, in list coordinates.
     var startFrame: CGRect = .zero
     var startLocation: CGPoint = .zero

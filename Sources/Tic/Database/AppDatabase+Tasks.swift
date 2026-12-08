@@ -59,6 +59,13 @@ extension AppDatabase {
         try await dbQueue.write { db in try task.update(db) }
     }
 
+    /// A text editor can outlive a drag or a checkbox change on the same row.
+    func updateTaskText(id: UUID, text: String) async throws {
+        try await dbQueue.write { db in
+            try db.execute(sql: "UPDATE task SET text = ? WHERE id = ?", arguments: [text, id])
+        }
+    }
+
     /// One atomic transaction for a structural edit (indent / outdent / delete / drag-reorder /
     /// clear-completed), so the live observation never sees a transient invalid outline. Touches only
     /// the structural columns (`sortIndex`, `indentLevel`) plus optional row deletes — never `text` or
@@ -75,8 +82,11 @@ extension AppDatabase {
                 _ = try TaskItem.filter(deleteIds.contains(TaskItem.Columns.id)).deleteAll(db)
             }
             if let ordered {
-                for (index, task) in ordered.enumerated() where task.sortIndex != index {
-                    try db.execute(sql: "UPDATE task SET sortIndex = ? WHERE id = ?", arguments: [index, task.id])
+                for (index, task) in ordered.enumerated() {
+                    try db.execute(
+                        sql: "UPDATE task SET sortIndex = ? WHERE id = ? AND sortIndex <> ?",
+                        arguments: [index, task.id, index]
+                    )
                 }
             }
             for u in levels {

@@ -15,6 +15,8 @@ enum NoteLayout {
     /// Horizontal inset of task rows from the note's edges — room for the drag grip and the drop
     /// highlight left of a top-level checkbox. Matches the title and the quick-add bar.
     static let rowInset: CGFloat = 16
+    /// Width of the grip column in the row's hover and drag region.
+    static let gripGutter: CGFloat = 9
 }
 
 /// The contents of a single sticky note: a hover-reveal header, a reorderable checklist, and a
@@ -276,7 +278,7 @@ struct NoteView: View {
                 if isDropParent {
                     RoundedRectangle(cornerRadius: 7, style: .continuous)
                         .fill(theme.accent.opacity(0.13))
-                        .padding(.leading, CGFloat(task.indentLevel) * NoteLayout.indentStep)
+                        .padding(.leading, NoteLayout.gripGutter + CGFloat(task.indentLevel) * NoteLayout.indentStep)
                         .padding(.horizontal, -6)
                 }
             }
@@ -285,9 +287,11 @@ struct NoteView: View {
             .overlay {
                 if isHead {
                     DropPlaceholder(task: task, carried: drag.block.count - 1, level: drag.level, theme: theme)
+                        .padding(.leading, NoteLayout.gripGutter)
                 }
             }
-            .padding(.horizontal, NoteLayout.rowInset)
+            .padding(.leading, NoteLayout.rowInset - NoteLayout.gripGutter)
+            .padding(.trailing, NoteLayout.rowInset)
             .padding(.vertical, 1)
             .background(
                 GeometryReader { geo in
@@ -297,12 +301,11 @@ struct NoteView: View {
                     )
                 }
             )
-            // Reorder is paused while completed are auto-sorted to the bottom (it would fight the sort), and on a
-            // row whose image is being pointed at or cropped (so its buttons / crop handles never drag the task).
+            // Skip rows whose image is being pointed at or cropped so image controls never drag the task.
             // `.subviews` disables only this drag gesture, leaving the checkbox / editor / image usable.
             .gesture(
                 reorderGesture(for: task),
-                including: controller.isReorderable && imageInteractionTaskID != task.id ? .all : .subviews
+                including: imageInteractionTaskID != task.id ? .all : .subviews
             )
     }
 
@@ -311,7 +314,6 @@ struct NoteView: View {
             task: task,
             theme: theme,
             autoEdit: task.id == addingRowID,
-            canReorder: controller.isReorderable,
             onToggle: { controller.toggle(task) },
             onCommit: { controller.commitText(task, $0) },
             onDelete: { controller.delete(task) },
@@ -368,15 +370,19 @@ extension NoteView {
     /// Lifts `task` and its subtree; its row becomes the placeholder, still in its own slot.
     private func beginDrag(_ task: TaskItem, from start: CGPoint) {
         let display = controller.displayedTasks
-        guard let index = display.firstIndex(where: { $0.id == task.id }) else { return }
+        guard let index = display.firstIndex(where: { $0.id == task.id }),
+              let source = controller.tasks.firstIndex(where: { $0.id == task.id }) else { return }
         let range = TaskOutline.subtreeRange(display, at: index)
+        let subtree = TaskOutline.subtreeRange(controller.tasks, at: source)
         withAnimation(.snappy(duration: 0.16)) {
             drag.startFrame = rowFrames.first { $0.id == task.id }?.frame ?? .zero
             drag.startLocation = start
             drag.location = start
-            drag.blockRange = range
+            drag.blockDepth = (controller.tasks[subtree].map(\.indentLevel).max() ?? task.indentLevel) - task.indentLevel
             drag.slot = range.lowerBound
             drag.level = task.indentLevel
+            drag.nestedParentID = nil
+            drag.nestedTargetArea = .null
             drag.block = Array(display[range])
         }
     }
@@ -385,20 +391,38 @@ extension NoteView {
     /// list re-renders a few times per drag, not every frame.
     private func retarget() {
         guard let head = drag.block.first else { return }
-        let blockIDs = Set(drag.block.map(\.id))
         let rest = dragRest
+        if let parentID = drag.nestedParentID, drag.nestedTargetArea.contains(drag.location),
+           rest.contains(where: { $0.id == parentID }) { return }
+
+        // A subtask dropped on the middle of a shallower row joins that row's children. Its edges
+        // still provide ordinary insertion slots, and a same-depth row remains an ordinary reorder.
+        if let row = rowFrames.first(where: { frame in
+            frame.frame.insetBy(dx: 0, dy: frame.frame.height / 4).contains(drag.location)
+        }), let parent = rest.firstIndex(where: { $0.id == row.id }),
+           rest[parent].indentLevel < head.indentLevel {
+            drag.nestedTargetArea = row.frame.insetBy(dx: 0, dy: row.frame.height / 4)
+            withAnimation(.snappy(duration: 0.16)) {
+                drag.nestedParentID = row.id
+                drag.slot = TaskOutline.subtreeRange(rest, at: parent).upperBound
+                drag.level = rest[parent].indentLevel + 1
+            }
+            return
+        }
+
         // Compare against the rows' on-screen midpoints with the placeholder's gap open, so the slot
         // only moves once the lifted row has fully crossed a neighbour — no flicker at the boundary.
         let center = drag.liftedTop + LiftedRow.height / 2
+        let blockIDs = Set(drag.block.map(\.id))
         let slot = min(rowFrames.filter { !blockIDs.contains($0.id) && $0.frame.midY < center }.count, rest.count)
-        let depth = (drag.block.map(\.indentLevel).max() ?? head.indentLevel) - head.indentLevel
-        let allowed = TaskOutline.dropLevels(rest, slot: slot, blockDepth: depth)
+        let allowed = TaskOutline.dropLevels(rest, slot: slot, blockDepth: drag.blockDepth)
         let wanted = head.indentLevel + TaskOutline.levelSteps(
             forDrag: drag.location.x - drag.startLocation.x, step: NoteLayout.indentStep
         )
         let level = min(max(wanted, allowed.lowerBound), allowed.upperBound)
-        guard slot != drag.slot || level != drag.level else { return }
+        guard slot != drag.slot || level != drag.level || drag.nestedParentID != nil else { return }
         withAnimation(.snappy(duration: 0.16)) {
+            drag.nestedParentID = nil
             drag.slot = slot
             drag.level = level
         }
@@ -406,13 +430,12 @@ extension NoteView {
 
     private func endDrag() {
         guard let id = drag.taskID else { return }
-        // The slot indexes the list without the block; map it to a displayed, then a true `tasks` index.
-        let index = TaskOutline.insertionIndex(forSlot: drag.slot, removing: drag.blockRange)
-        let level = drag.level
         withAnimation(.snappy(duration: 0.18)) {
-            controller.moveTask(
-                id: id, toInsertionIndex: controller.trueInsertionIndex(forDisplayedIndex: index), targetLevel: level
-            )
+            if let parentID = drag.nestedParentID {
+                controller.moveTask(id: id, under: parentID)
+            } else {
+                controller.moveTask(id: id, toDisplayedSlot: drag.slot, in: dragRest, targetLevel: drag.level)
+            }
             drag.block = []
         }
     }
@@ -440,6 +463,7 @@ extension NoteView {
     /// The task that will receive the drop, tinted while dragging; nil for a top-level drop.
     private var dropParentID: TaskItem.ID? {
         guard isDragging else { return nil }
+        if let parentID = drag.nestedParentID { return parentID }
         let rest = dragRest
         return TaskOutline.dropParentIndex(rest, slot: drag.slot, level: drag.level).map { rest[$0].id }
     }

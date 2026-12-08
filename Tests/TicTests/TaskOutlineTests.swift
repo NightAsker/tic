@@ -418,4 +418,19 @@ struct TaskOutlineTests {
         let tasks = make([("A", 0, true), ("B", 1, true)])
         #expect(TaskOutline.hidingCompleted(tasks).isEmpty)
     }
+
+    @Test("hide-completed keeps the completed ancestors of an open moved subtask")
+    func hideCompletedKeepsAncestors() {
+        let tasks = make([("Heading", 0, true), ("Parent", 1, true), ("Open", 2, false), ("Sibling", 1, true)])
+        let visible = TaskOutline.hidingCompleted(tasks)
+        #expect(visible.map(\.text) == ["Heading", "Parent", "Open"])
+        #expect(isValidOutline(visible))
+    }
+
+    @Test("a direct child drop rejects descendants and nesting beyond the depth limit")
+    func childDropValidation() {
+        let tasks = make([("Heading", 0, false), ("Child", 1, false), ("Other", 0, false), ("Target", 1, false)])
+        #expect(TaskOutline.childDrop(tasks, moving: tasks[0].id, under: tasks[1].id) == nil)
+        #expect(TaskOutline.childDrop(tasks, moving: tasks[0].id, under: tasks[3].id) == nil)
+    }
 }

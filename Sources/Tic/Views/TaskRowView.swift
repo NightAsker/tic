@@ -5,7 +5,7 @@ import SwiftUI
 /// source in a plain, growing text box. While editing, **Return** commits and **Shift-Return**
 /// (or Option-Return) inserts a newline; **Shift-Tab** nests the task one level deeper and
 /// **Ctrl-Shift-Tab** promotes it back out. Editing commits on Return or when focus leaves.
-/// Hover reveals a ✕ delete button and, when the list is reorderable, a drag grip left of the checkbox;
+/// Hover reveals a ✕ delete button and a drag grip left of the checkbox;
 /// the "Add subtask" affordance lives at the bottom of the hovered
 /// heading's group and is rendered by `NoteView` (this row just reports its hover state up).
 struct TaskRowView: View {
@@ -15,8 +15,6 @@ struct TaskRowView: View {
     /// and again if the list scrolls and the LazyVStack recreates it — so a freshly-added subtask
     /// keeps the keyboard and typing flows uninterrupted. The parent clears it when the run ends.
     let autoEdit: Bool
-    /// Shows the drag grip on hover (off while the list auto-sorts and reordering is paused).
-    let canReorder: Bool
     let onToggle: () -> Void
     let onCommit: (String) -> Void
     let onDelete: () -> Void
@@ -42,14 +40,11 @@ struct TaskRowView: View {
 
     /// Where the text column starts — the 16pt checkbox glyph plus the row's spacing — so the image lines up.
     private static let textInset: CGFloat = 24
-    /// How far the hover region reaches left of the checkbox, into the gutter where the grip sits.
-    private static let gripGutter: CGFloat = 9
 
     init(
         task: TaskItem,
         theme: NoteTheme,
         autoEdit: Bool = false,
-        canReorder: Bool = false,
         onToggle: @escaping () -> Void,
         onCommit: @escaping (String) -> Void,
         onDelete: @escaping () -> Void,
@@ -63,7 +58,6 @@ struct TaskRowView: View {
         self.task = task
         self.theme = theme
         self.autoEdit = autoEdit
-        self.canReorder = canReorder
         self.onToggle = onToggle
         self.onCommit = onCommit
         self.onDelete = onDelete
@@ -78,30 +72,32 @@ struct TaskRowView: View {
 
     private var baseColor: Color { task.isDone ? theme.completed : theme.task }
     private var canNestDeeper: Bool { task.indentLevel < TaskItem.maxIndentLevel }
+    private var renderedText: AttributedString { renderCache.rendered(text: task.text, color: baseColor) }
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
             // Hover is tracked on the text line only. Over an image it would reveal the ✕ and the section's
             // "Add subtask" row, and either shifts the layout under a pointer resting on a tall picture.
-            taskRow
-                // Reach into the gutter so pointing at the grip doesn't end the hover that shows it.
-                .padding(.leading, Self.gripGutter)
-                .overlay(alignment: .topLeading) {
-                    if canReorder && hovering && !editing {
-                        GripDots().fill(theme.secondary.opacity(0.55)).frame(width: 6, height: 10).padding(.top, 4)
-                    }
-                }
-                .contentShape(Rectangle())
-                .onHover { isHovering in
-                    withAnimation(.easeInOut(duration: 0.12)) { hovering = isHovering }
-                    onHoverChanged(isHovering)
-                }
-                .padding(.leading, -Self.gripGutter)
+            HStack(alignment: .top, spacing: 0) {
+                GripDots()
+                    .fill(theme.secondary.opacity(0.55))
+                    .frame(width: 6, height: 10)
+                    .padding(.top, 4)
+                    .frame(width: NoteLayout.gripGutter, alignment: .leading)
+                    .opacity(hovering && !editing ? 1 : 0)
+                    .accessibilityHidden(true)
+                taskRow
+            }
+            .contentShape(Rectangle())
+            .onHover { isHovering in
+                withAnimation(.easeInOut(duration: 0.12)) { hovering = isHovering }
+                onHoverChanged(isHovering)
+            }
             // Below the text line's HStack, so the ✕ / nest hint appearing can't narrow a fill-width image —
             // which would shorten the row under the pointer and make the hover flicker on and off.
             image
                 .opacity(task.isDone ? 0.6 : 1)
-                .padding(.leading, Self.textInset)
+                .padding(.leading, NoteLayout.gripGutter + Self.textInset)
         }
         .padding(.vertical, 2)
         .padding(.leading, CGFloat(task.indentLevel) * NoteLayout.indentStep)
@@ -126,7 +122,6 @@ struct TaskRowView: View {
             .buttonStyle(.plain)
 
             content
-                .frame(maxWidth: .infinity, alignment: .leading)
 
             if editing {
                 // Minimal hint: the nest shortcut, shown only while this row is being edited.
@@ -134,6 +129,15 @@ struct TaskRowView: View {
                     ShortcutHint(glyphs: "⇧⇥", label: "nest", theme: theme)
                 }
             } else if hovering {
+                // The link receives clicks on its label, so give link-bearing rows a separate edit target.
+                if renderedText.runs.contains(where: { $0.link != nil }) {
+                    Button("Edit task", systemImage: "pencil", action: beginEditing)
+                        .labelStyle(.iconOnly)
+                        .font(.system(size: 13))
+                        .foregroundStyle(theme.secondary.opacity(0.7))
+                        .buttonStyle(.plain)
+                        .help("Edit task")
+                }
                 Button(action: onDelete) {
                     Image(systemName: "xmark.circle.fill")
                         .font(.system(size: 13))
@@ -162,22 +166,24 @@ struct TaskRowView: View {
                 onPasteImage: onPasteImage
             )
             .editorFirstBaseline()
-        } else if task.text.isEmpty {
-            // An image-only task: an empty line (a hint on hover) keeps the row's height steady and is
-            // where you click to add text.
-            Text("Add text…")
-                .foregroundStyle(theme.secondary)
-                .opacity(hovering ? 1 : 0)
-                .frame(maxWidth: .infinity, alignment: .leading)
-                .contentShape(Rectangle())
-                .onTapGesture { beginEditing() }
+            .frame(maxWidth: .infinity, alignment: .leading)
         } else {
-            Text(renderCache.rendered(text: task.text, color: baseColor))
-                .strikethrough(task.isDone, color: theme.completed.opacity(0.7))
-                .opacity(task.isDone ? 0.85 : 1)
-                .fixedSize(horizontal: false, vertical: true)   // wrap + grow, don't truncate
-                .contentShape(Rectangle())
-                .onTapGesture { beginEditing() }
+            Group {
+                if task.text.isEmpty {
+                    // Keep a text line for image-only tasks, with a hint on hover.
+                    Text("Add text…")
+                        .foregroundStyle(theme.secondary)
+                        .opacity(hovering ? 1 : 0)
+                } else {
+                    Text(renderedText)
+                        .strikethrough(task.isDone, color: theme.completed.opacity(0.7))
+                        .opacity(task.isDone ? 0.85 : 1)
+                        .fixedSize(horizontal: false, vertical: true)
+                }
+            }
+            .frame(maxWidth: .infinity, alignment: .leading)
+            .contentShape(Rectangle())
+            .onTapGesture { beginEditing() }
         }
     }
 

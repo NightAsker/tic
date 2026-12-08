@@ -20,6 +20,7 @@ struct PlainTextEditor: NSViewRepresentable {
     @Binding var text: String
     var textColor: Color
     var font: NSFont = .preferredFont(forTextStyle: .body)
+    var placeholder: (text: String, color: Color)? = nil
     /// Grab the keyboard as soon as the view appears (true for tap-to-edit rows, false for the
     /// always-present quick-add field, which should only focus on click).
     var autoFocus: Bool = false
@@ -61,7 +62,9 @@ struct PlainTextEditor: NSViewRepresentable {
     }
 
     func updateNSView(_ view: EditorTextView, context: Context) {
-        if view.string != text { view.string = text }
+        // AppKit temporarily includes the IME's marked text in `string`. A layout update can
+        // arrive before the candidate is confirmed, while the binding still holds committed text.
+        if !view.hasMarkedText(), view.string != text { view.string = text }
         configure(view)
         if focusRequest != context.coordinator.focusRequest {
             context.coordinator.focusRequest = focusRequest
@@ -82,8 +85,14 @@ struct PlainTextEditor: NSViewRepresentable {
         view.onOutdent = onOutdent
         view.onFocusChange = onFocusChange
         view.onPasteImage = onPasteImage
-        view.font = font
-        view.textColor = NSColor(textColor)
+        if !view.hasMarkedText() {
+            if view.font != font { view.font = font }
+            let color = NSColor(textColor)
+            if view.textColor != color { view.textColor = color }
+        }
+        view.placeholder = placeholder.map {
+            NSAttributedString(string: $0.text, attributes: [.font: font, .foregroundColor: NSColor($0.color)])
+        }
         view.drawsBackground = false
         view.backgroundColor = .clear
         view.isRichText = false
@@ -114,7 +123,7 @@ struct PlainTextEditor: NSViewRepresentable {
         }
 
         func textDidChange(_ notification: Notification) {
-            guard let view = notification.object as? NSTextView else { return }
+            guard let view = notification.object as? NSTextView, !view.hasMarkedText() else { return }
             text = view.string
         }
 
@@ -133,6 +142,24 @@ final class EditorTextView: NSTextView {
     var onOutdent: () -> Void = {}
     var onFocusChange: (Bool) -> Void = { _ in }
     var onPasteImage: ((Data) -> Void)?
+    var placeholder: NSAttributedString? {
+        didSet {
+            if oldValue != placeholder {
+                setAccessibilityPlaceholderValue(placeholder?.string)
+                needsDisplay = true
+            }
+        }
+    }
+
+    var showsPlaceholder: Bool { placeholder != nil && string.isEmpty && !hasMarkedText() }
+
+    override func draw(_ dirtyRect: NSRect) {
+        super.draw(dirtyRect)
+        // Drawing here lets the placeholder see IME text without changing the SwiftUI binding.
+        guard showsPlaceholder else { return }
+        let inset = textContainerOrigin
+        placeholder?.draw(in: bounds.insetBy(dx: inset.x, dy: inset.y))
+    }
 
     /// When true, the view makes itself first responder the first time it lands in a window.
     var autoFocusesOnAppear = false
@@ -213,8 +240,21 @@ final class EditorTextView: NSTextView {
         return super.validateUserInterfaceItem(item)
     }
 
+    override func setMarkedText(_ string: Any, selectedRange: NSRange, replacementRange: NSRange) {
+        super.setMarkedText(string, selectedRange: selectedRange, replacementRange: replacementRange)
+        if placeholder != nil { needsDisplay = true }
+        invalidateIntrinsicContentSize()
+    }
+
+    override func unmarkText() {
+        super.unmarkText()
+        if placeholder != nil { needsDisplay = true }
+        invalidateIntrinsicContentSize()
+    }
+
     override func didChangeText() {
         super.didChangeText()
+        if placeholder != nil { needsDisplay = true }
         invalidateIntrinsicContentSize()
     }
 
